@@ -1594,12 +1594,22 @@ $("examples").onclick = () => {
       : "공차·목표는 미입력으로 보존했습니다.",
   );
 };
-$("dims-on").onclick = () => {
+$("stage-dims-all").onclick = () => {
+  if (!model || dirty || busy || toolingPreview)
+    return status("공정 CAD 확정 후 치수를 표시하세요", "error");
+  const { added } = basicMeasurements(state, model, $("measurement-datum").value || "legacy");
+  state.measurements.push(...added);
+  showStageMeasurements();
+};
+$("dims-on").onclick = showStageMeasurements;
+function showStageMeasurements() {
+  state.view.showDimensions = true;
+  $("dimensions-visible").checked = true;
   state.measurements
     .filter((m) => m.stage === state.stage)
     .forEach((m) => (m.visible = true));
   renderMeasurements();
-};
+}
 $("dims-off").onclick = () => {
   state.measurements
     .filter((m) => m.stage === state.stage)

@@ -9,7 +9,7 @@ import { designIdentity } from '../preview/identity.js';
 export function mountComponentScenes(api) {
  const root=document.getElementById('component-scenes');
  root.innerHTML=`<header><h2 id="standalone-title">단품 CAD</h2><span id="standalone-mode"></span></header>
- <div class="component-viewbar"><button data-component-view="iso">입체</button><button data-component-view="work">작업면 정면</button><button data-component-view="side">측면</button><button id="component-fit">맞춤</button><select id="component-dimension" aria-label="단품 치수"></select><button id="component-edit">선택 치수 편집</button></div>
+ <div class="component-viewbar"><button data-component-view="iso">입체</button><button data-component-view="work">작업면 정면</button><button data-component-view="side">측면</button><button id="component-fit">맞춤</button><select id="component-dimension" aria-label="단품 치수"></select><label><input id="component-dims-all" type="checkbox" disabled> 단품 치수 모두 보기</label><button id="component-edit">선택 치수 편집</button></div>
  <p id="component-mode-help"></p><div class="component-section-bar"><label>단면 <select id="component-section-axis" aria-label="부품 단면 방향"><option value="none">끄기</option><option value="x">X 법선 · YZ</option><option value="y">Y 법선 · XZ</option><option value="z">Z 법선 · XY</option></select></label><label>위치 mm <input id="component-section-position" aria-label="부품 단면 위치" type="number" step="0.1" value="0"></label><button id="component-section-center">중심 단면</button></div><div id="standalone-viewport"></div><div id="component-section-drawing"></div><div id="component-plan" hidden></div><p id="component-datum"></p><p id="component-scene-status" role="status"></p>
  <section class="finished-reference"><header><h3 id="reference-title">완성 셀 · 같은 모델 / 개정</h3><button id="application-toggle">적용 공정 보기</button></header><div id="reference-viewport"></div><p id="reference-status" role="status"></p></section>
  <dialog id="component-dimension-editor"><form id="component-dimension-form"><h3>3D 치수 편집</h3><label>연결 치수<select id="component-edit-field"></select></label><label>값 (mm)<input id="component-edit-value" type="number" step="any" required></label><p id="component-edit-basis"></p><button type="button" id="component-edit-cancel">취소</button><button id="component-edit-submit" type="submit">CAD 미리보기</button></form></dialog>`;
@@ -39,16 +39,19 @@ export function mountComponentScenes(api) {
  $('component-section-axis').onchange=()=>sectionUpdate(true);
  $('component-section-position').oninput=()=>sectionUpdate();
  $('component-section-center').onclick=()=>{if($('component-section-axis').value==='none')$('component-section-axis').value=selection?.part==='pouch'?'x':'y';sectionUpdate(true);};
+ function showDimensions(field) {
+  viewer.state.measurements=active.filter(d=>$('component-dims-all').checked || d.field===field).map(d=>({id:d.field,field:d.field,name:d.label,stage:source.stage,visible:true,mode:d.mode||'distance',a:{featureId:d.a},b:{featureId:d.b},offsetAxis:'y',offset:d.key==='height'?1:0.6}));
+ }
  function choose(field) {
   const dim=active.find(d=>d.field===field);if(!dim){
    const half=field?.includes('.upper.')?'upper':'lower';
    const ids=selection?.part==='pouch'?submodel.parts.filter(p=>p.id.startsWith('pouch.'+half+'.')).map(p=>p.id):submodel.parts.map(p=>p.id);
-   viewer.state.measurements=[];viewer.select(null,ids);viewer.selectedFeature=null;viewer.draw();
+   chosen=field;showDimensions(field);viewer.select(null,ids);viewer.selectedFeature=null;viewer.draw();
    $('component-scene-status').textContent='선택 입력: '+field.split('.').at(-1)+' · 영향을 받는 부품 강조. 전용 치수선은 아직 지원하지 않습니다.';
    api.selectField?.(field);return;
   }
   chosen=field;$('component-dimension').value=field;
-  viewer.state.measurements=active.filter(d=>d.field===field).map(d=>({id:d.field,field:d.field,name:d.label,stage:source.stage,visible:true,mode:d.mode||'distance',a:{featureId:d.a},b:{featureId:d.b},offsetAxis:'y',offset:d.key==='height'?1:0.6}));
+  showDimensions(field);
   viewer.select(null);viewer.selectedFeature=dim.a;viewer.draw();
   $('component-scene-status').textContent=(dim.label||dim.key)+' · '+(dim.basis||'치끝 접촉면 고정 · 치근/블록은 제품 반대 방향')+' · '+dim.value+' mm';
   viewer.select(dim.partId);viewer.selectedFeature=dim.a;viewer.draw();
@@ -64,6 +67,7 @@ export function mountComponentScenes(api) {
   $('component-edit-field').onchange=fill;fill();$('component-dimension-editor').showModal();
  }
  $('component-edit').onclick=()=>edit(chosen);
+ $('component-dims-all').onchange=()=>{showDimensions(chosen);viewer.draw();};
  $('component-dimension').onchange=e=>choose(e.target.value);
  $('component-edit-cancel').onclick=()=>$('component-dimension-editor').close();
  $('component-dimension-form').onsubmit=async e=>{e.preventDefault();if(!api.editable())return;const v=$('component-edit-value').valueAsNumber;if(!Number.isFinite(v))return;const path=$('component-edit-field').value;$('component-dimension-editor').close();await api.edit(path,v);};
@@ -99,6 +103,8 @@ export function mountComponentScenes(api) {
    $('component-section-drawing').hidden=seal;
    const state=makeState(m);state.view.section=section;viewer.setModel(sub,state);renderSection($('component-section-drawing'),sub,section.axis,section.position);
    $('component-dimension').replaceChildren(...active.map(d=>new Option(d.label+' · '+d.value+' mm',d.field)));
+   $('component-dims-all').parentElement.hidden=seal;
+   $('component-dims-all').disabled=!active.length;
    $('component-edit').disabled=!active.length||!api.editable();$('component-dimension').disabled=!active.length;
    if(active.length){choose(active.find(d=>d.field===chosen)?.field||active[0].field);const meta=sub.parts.find(p=>p.meta?.toothCount)?.meta;if(meta?.datum)$('component-datum').textContent=`${meta.datum.name} · 치끝 0.000 / 치근 ${(meta.datum.rootZ-meta.datum.tipZ).toFixed(3)} mm · ${meta.toothCount}개 · ${meta.scope}`;}
    else if(sel.part==='laser'&&!sub.parts.some(p=>p.id.includes('.laser.')))$('component-scene-status').textContent='이 극의 적용 방식은 초음파입니다. 기록된 레이저 스팟 없음 · 신규 배열 편집은 후속 범위';
