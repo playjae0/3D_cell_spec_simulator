@@ -1125,6 +1125,51 @@ $("datum-add").onclick = () => {
   renderDatums();
   viewer.draw();
 };
+function resultLabel(m, result) {
+  if (result.valid)
+    return (m.mode === "radius" ? "R " : "") + result.value.toFixed(3) + " mm";
+  if (result.code === "stage_absent") return "해당 공정에 없음";
+  return "참조 오류";
+}
+
+function otherStageCard(m) {
+  const card = document.createElement("details");
+  const stageName = stages[m.stage] || m.stage;
+  card.className = "dim-card";
+  card.innerHTML = `<summary><span>${esc(m.name)} · ${esc(stageName)}</span><strong>다른 공정 · 펼쳐서 조회</strong></summary><p class="ref-text"></p>`;
+  const value = card.querySelector("strong");
+  const note = card.querySelector("p");
+  const open = document.createElement("button");
+  open.textContent = "해당 공정 열기";
+  open.disabled = !canReviewStage(state.product, m.stage);
+  open.onclick = () => changeProcess(m.stage);
+  card.append(open);
+  let loading = false;
+  card.ontoggle = async () => {
+    if (!card.open || loading || !card.isConnected) return;
+    loading = true;
+    value.textContent = "공정 CAD 조회 중…";
+    try {
+      const source = await referenceModel(m.stage);
+      if (!card.isConnected) return;
+      const { features } = withAnchors(source, state.anchors);
+      const result = evaluate(m, features, { ...state, stage: source.stage });
+      value.textContent = resultLabel(m, result);
+      note.textContent = result.valid
+        ? stageName + "의 CAD 기준값 · 치수선은 해당 공정에서 표시합니다."
+        : result.error;
+      card.classList.toggle("invalid", !result.valid);
+    } catch (error) {
+      if (!card.isConnected) return;
+      value.textContent = "공정 CAD 조회 불가";
+      note.textContent = error.message;
+    } finally {
+      loading = false;
+    }
+  };
+  return card;
+}
+
 function renderMeasurements() {
   if (!model) return;
   viewer.state = state;
@@ -1154,6 +1199,10 @@ function renderMeasurements() {
     );
   $("more").hidden = all.length <= pageSize;
   for (const m of all.slice(0, pageSize)) {
+    if (m.stage !== state.stage) {
+      $("measurements").append(otherStageCard(m));
+      continue;
+    }
     const result = evaluate(m, model.features, state),
       card = document.createElement("details");
     card.className = "dim-card" + (!result.valid ? " invalid" : "");
@@ -1163,7 +1212,7 @@ function renderMeasurements() {
         : m.mode === "radius"
           ? `${m.a.featureId} · 원호 반경`
           : `${m.a.featureId} → ${m.b?.featureId || ""}`;
-    card.innerHTML = `<summary><span>${esc(m.name)}</span><strong>${result.valid ? (m.mode === "radius" ? "R " : "") + result.value.toFixed(3) + " mm" : "참조 오류"}</strong></summary><p class="ref-text">${esc(referenceText)}<br>${result.valid ? "계산값 · " + esc(m.mode) : esc(result.error)}</p>`;
+    card.innerHTML = `<summary><span>${esc(m.name)}</span><strong>${resultLabel(m, result)}</strong></summary><p class="ref-text">${esc(referenceText)}<br>${result.valid ? "계산값 · " + esc(m.mode) : esc(result.error)}</p>`;
     const addInput = (label, value, handler, type = "text") => {
       const l = document.createElement("label");
       l.textContent = label;
@@ -1270,7 +1319,7 @@ function renderMeasurements() {
       [
         "이 치수만",
         () => {
-          state.measurements.forEach((x) => (x.visible = x.id === m.id));
+          state.measurements.filter((x) => x.stage === m.stage).forEach((x) => (x.visible = x.id === m.id));
           renderMeasurements();
         },
       ],
@@ -1317,12 +1366,7 @@ function renderMeasurements() {
       .addEventListener("click", () => inspectionTools.highlight(m));
     $("measurements").append(card);
   }
-  const visible = state.measurements.filter(
-    (m) =>
-      ($("other-stage-dims").checked || m.stage === state.stage) &&
-      (!$("group-filter").value || m.group === $("group-filter").value) &&
-      m.visible,
-  ).length;
+  const visible = state.measurements.filter(m => m.stage === state.stage && m.visible).length;
   if (visible > 200)
     status(
       "표시 치수 " + visible + "개 · 화면에는 앞 200개 표시",
